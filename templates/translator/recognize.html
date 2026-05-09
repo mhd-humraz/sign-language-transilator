@@ -1,0 +1,442 @@
+{% extends 'base.html' %}
+{% block title %}Recognize Signs — SignSpeak AI{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<style>
+  .recog-layout {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    gap: 24px;
+  }
+
+  @media (max-width: 960px) {
+    .recog-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cam-wrap {
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #000;
+    border: 2px solid var(--border);
+  }
+
+  .cam-wrap video {
+    display: block;
+    width: 100%;
+    transform: scaleX(-1);
+  }
+
+  .cam-wrap canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+  }
+
+  .pred-big {
+    text-align: center;
+    padding: 28px 20px;
+    background: linear-gradient(160deg, var(--bg2), var(--bg3));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    transition: all .3s;
+    margin-bottom: 16px;
+  }
+
+  .pred-big.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 30px rgba(0, 245, 212, 0.12);
+  }
+
+  .pred-sign {
+    font-family: 'Syne', sans-serif;
+    font-size: 44px;
+    font-weight: 800;
+    color: var(--accent);
+    letter-spacing: -2px;
+    line-height: 1;
+    transition: all .3s;
+  }
+
+  .pred-malayalam {
+    font-size: 34px;
+    color: var(--accent2);
+    margin: 6px 0;
+    line-height: 1;
+  }
+
+  .pred-conf {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .pred-conf span {
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--bg3);
+    border-radius: 6px;
+    margin-bottom: 6px;
+    animation: fadeIn .3s ease;
+  }
+
+  .conf-bar {
+    height: 3px;
+    border-radius: 2px;
+    margin-top: 6px;
+  }
+
+  .conf-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  .speech-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all .2s;
+  }
+
+  .speech-toggle:hover {
+    border-color: var(--accent);
+  }
+
+  .speech-toggle.on {
+    background: rgba(0, 245, 212, 0.08);
+    border-color: rgba(0, 245, 212, 0.3);
+  }
+
+  #noModelWarn {
+    padding: 20px;
+    background: rgba(255, 107, 107, 0.08);
+    border: 1px solid rgba(255, 107, 107, 0.2);
+    border-radius: 12px;
+    text-align: center;
+    margin-bottom: 20px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="flex items-center justify-between">
+    <div>
+      <div class="page-title">Real-Time Recognition</div>
+      <div class="page-subtitle">Show a sign → AI detects it → Speech output</div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center">
+      <div id="liveIndicator" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
+        <span style="width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block"
+          id="liveDot"></span>
+        <span id="liveText">Initializing</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if not ml_model or ml_model.status != 'ready' %}
+<div id="noModelWarn">
+  <div style="font-size:24px;margin-bottom:8px">⚠</div>
+  <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--accent3);margin-bottom:6px">No trained model
+    found</div>
+  <div style="font-size:12px;color:var(--muted);margin-bottom:16px">Train your model first before recognizing signs
+  </div>
+  <a href="{% url 'train_model' %}" class="btn btn-primary">→ Train Model</a>
+</div>
+{% endif %}
+
+<div class="recog-layout fade-in">
+  <!-- Webcam -->
+  <div>
+    <div class="cam-wrap" id="camWrap">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div class="webcam-status" id="camStatus">
+        <span class="dot"></span> <span id="statusText">Starting camera...</span>
+      </div>
+      <!-- Overlay prediction on cam -->
+      <div style="position:absolute;bottom:12px;left:50%;transform:translateX(-50%);
+                  background:rgba(5,10,15,0.85);border:1px solid var(--border);
+                  border-radius:10px;padding:10px 20px;text-align:center;
+                  min-width:200px;pointer-events:none" id="camPredOverlay">
+        <div style="font-family:'Syne',sans-serif;font-size:22px;font-weight:800;color:var(--accent)" id="camPredLabel">
+          —</div>
+        <div style="font-size:18px;color:var(--accent2)" id="camPredMalayalam"></div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div style="display:flex;gap:10px;margin-top:14px;align-items:center">
+      <button class="btn btn-primary" id="recognizeBtn" onclick="toggleRecognition()">
+        ◉ Start Recognition
+      </button>
+
+      <div class="speech-toggle" id="speechToggle" onclick="toggleSpeech()">
+        <span id="speechIcon">🔇</span>
+        <span style="font-size:12px;color:var(--muted)" id="speechLabel">Speech Off</span>
+      </div>
+
+      <div style="margin-left:auto;font-size:12px;color:var(--muted)">
+        Interval: <input type="range" id="predInterval" min="300" max="2000" value="800" step="100"
+          style="width:80px;accent-color:var(--accent);vertical-align:middle">
+        <span id="predIntervalLabel">0.8s</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Side Panel -->
+  <div>
+    <!-- Big Prediction -->
+    <div class="pred-big" id="predBox">
+      <div style="font-size:11px;color:var(--muted);letter-spacing:2px;text-transform:uppercase;margin-bottom:12px">
+        Detected Sign</div>
+      <div class="pred-sign" id="predSign">—</div>
+      <div class="pred-malayalam" id="predMalayalam"></div>
+      <div class="conf-bar" style="width:60%;margin:10px auto 6px">
+        <div class="conf-fill" id="confFill" style="width:0%"></div>
+      </div>
+      <div class="pred-conf">Confidence: <span id="predConf">—</span></div>
+    </div>
+
+    <!-- Speech Output -->
+    <div class="card mb-16">
+      <div class="card-title" style="margin-bottom:8px">🔊 Speech Output</div>
+      <div id="speechOutput" style="font-size:28px;color:var(--accent);min-height:40px;text-align:center;padding:8px">—
+      </div>
+      <div style="font-size:11px;color:var(--muted);text-align:center">Last spoken</div>
+    </div>
+
+    <!-- Recent History -->
+    <div class="card">
+      <div class="flex items-center justify-between mb-12">
+        <div class="card-title">History</div>
+        <button onclick="clearHistory()" class="btn btn-secondary btn-sm">Clear</button>
+      </div>
+      <div id="historyList" style="max-height:200px;overflow-y:auto">
+        <div style="font-size:11px;color:var(--muted);text-align:center;padding:16px">No predictions yet</div>
+      </div>
+    </div>
+
+    <!-- Learned Signs Reference -->
+    {% if signs %}
+    <div class="card mt-16">
+      <div class="card-title" style="margin-bottom:10px">Your Signs ({{ signs|length }})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        {% for sign in signs %}
+        <div
+          style="padding:4px 10px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;font-size:11px">
+          <span style="color:var(--text)">{{ sign.display_name }}</span>
+          {% if sign.malayalam_translation %}<span style="color:var(--accent);margin-left:4px">{{
+            sign.malayalam_translation }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  const CSRF = '{{ csrf_token }}';
+  {% if ml_model and ml_model.status == 'ready' %}
+  const MODEL_READY = true;
+  {% else %}
+  const MODEL_READY = false;
+  {% endif %}
+
+  let recognizing = false;
+  let predTimer = null;
+  let predInterval = 800;
+  let speechOn = false;
+  let lastSpoken = '';
+  let handLandmarks = null;
+  let handDetected = false;
+  let historyItems = [];
+
+  // MediaPipe
+  const videoEl = document.getElementById('webcam');
+  const canvas = document.getElementById('overlay');
+  const ctx = canvas.getContext('2d');
+
+  const hands = new Hands({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+  });
+  hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.5 });
+
+  hands.onResults(results => {
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      handDetected = true;
+      handLandmarks = results.multiHandLandmarks[0];
+      for (const lm of results.multiHandLandmarks) {
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: 'rgba(0,245,212,0.4)', lineWidth: 2 });
+        drawLandmarks(ctx, lm, { color: '#00f5d4', lineWidth: 1, radius: 3 });
+      }
+      setStatus('live', 'Hand detected ✓');
+    } else {
+      handDetected = false; handLandmarks = null;
+      setStatus('', 'No hand — show your hand');
+    }
+  });
+
+  const camera = new Camera(videoEl, {
+    onFrame: async () => { await hands.send({ image: videoEl }); },
+    width: 640, height: 480
+  });
+  camera.start().then(() => {
+    setStatus('live', 'Camera ready');
+    setLive('Ready', 'var(--accent)');
+  }).catch(e => setStatus('', 'Camera error'));
+
+  function setStatus(type, text) {
+    const el = document.getElementById('camStatus');
+    el.className = 'webcam-status' + (type ? ' ' + type : '');
+    document.getElementById('statusText').textContent = text;
+  }
+  function setLive(text, color) {
+    document.getElementById('liveText').textContent = text;
+    document.getElementById('liveDot').style.background = color || 'var(--muted)';
+  }
+
+  function toggleRecognition() {
+    if (!MODEL_READY) { alert('Please train your model first!'); return; }
+    recognizing = !recognizing;
+    const btn = document.getElementById('recognizeBtn');
+    if (recognizing) {
+      btn.textContent = '■ Stop Recognition';
+      btn.className = 'btn btn-danger';
+      setLive('Recognizing...', 'var(--accent3)');
+      predTimer = setInterval(runPrediction, predInterval);
+    } else {
+      btn.textContent = '◉ Start Recognition';
+      btn.className = 'btn btn-primary';
+      setLive('Paused', 'var(--muted)');
+      clearInterval(predTimer);
+    }
+  }
+
+  async function runPrediction() {
+    if (!handDetected || !handLandmarks) return;
+    const lmData = handLandmarks.map(lm => ({ x: lm.x, y: lm.y, z: lm.z }));
+    try {
+      const res = await fetch('/api/predict/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+        body: JSON.stringify({ landmarks: lmData })
+      });
+      const data = await res.json();
+      if (!data.error) showPrediction(data);
+    } catch (e) { }
+  }
+
+  function showPrediction({ predicted_label, display_name, confidence, malayalam }) {
+    const confPct = Math.round(confidence * 100);
+    document.getElementById('predSign').textContent = display_name || predicted_label.toUpperCase();
+    document.getElementById('predMalayalam').textContent = malayalam || '';
+    document.getElementById('predConf').textContent = confPct + '%';
+    document.getElementById('confFill').style.width = confPct + '%';
+    document.getElementById('predBox').classList.add('active');
+
+    document.getElementById('camPredLabel').textContent = display_name || predicted_label.toUpperCase();
+    document.getElementById('camPredMalayalam').textContent = malayalam || '';
+
+    // History
+    addHistory(display_name || predicted_label, malayalam, confPct);
+
+    // Speech
+    const speakText = malayalam || display_name || predicted_label;
+    if (speechOn && speakText !== lastSpoken) {
+      speak(speakText);
+      lastSpoken = speakText;
+      document.getElementById('speechOutput').textContent = speakText;
+    }
+  }
+
+  function addHistory(label, malayalam, conf) {
+    historyItems.unshift({ label, malayalam, conf, time: new Date().toLocaleTimeString() });
+    if (historyItems.length > 20) historyItems.pop();
+    renderHistory();
+  }
+
+  function renderHistory() {
+    const el = document.getElementById('historyList');
+    if (!historyItems.length) {
+      el.innerHTML = '<div style="font-size:11px;color:var(--muted);text-align:center;padding:16px">No predictions yet</div>';
+      return;
+    }
+    el.innerHTML = historyItems.map(h => `
+    <div class="history-item">
+      <div>
+        <span style="font-family:\'Syne\',sans-serif;font-weight:700;color:var(--accent);font-size:13px">${h.label}</span>
+        ${h.malayalam ? `<span style="color:var(--accent2);font-size:15px;margin-left:8px">${h.malayalam}</span>` : ''}
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:11px;color:${h.conf >= 80 ? 'var(--accent)' : h.conf >= 60 ? '#ffc800' : 'var(--muted)'}">${h.conf}%</div>
+        <div style="font-size:10px;color:var(--muted)">${h.time}</div>
+      </div>
+    </div>`).join('');
+  }
+
+  function clearHistory() {
+    historyItems = [];
+    renderHistory();
+    document.getElementById('speechOutput').textContent = '—';
+  }
+
+  function toggleSpeech() {
+    speechOn = !speechOn;
+    const toggle = document.getElementById('speechToggle');
+    toggle.classList.toggle('on', speechOn);
+    document.getElementById('speechIcon').textContent = speechOn ? '🔊' : '🔇';
+    document.getElementById('speechLabel').textContent = speechOn ? 'Speech On' : 'Speech Off';
+  }
+
+  function speak(text) {
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    // Prefer Malayalam voice if available
+    const voices = window.speechSynthesis.getVoices();
+    const mlVoice = voices.find(v => v.lang.startsWith('ml'));
+    if (mlVoice) utt.voice = mlVoice;
+    utt.rate = 0.9; utt.pitch = 1;
+    window.speechSynthesis.speak(utt);
+  }
+
+  // Interval slider
+  document.getElementById('predInterval').addEventListener('input', e => {
+    predInterval = parseInt(e.target.value);
+    document.getElementById('predIntervalLabel').textContent = (predInterval / 1000).toFixed(1) + 's';
+    if (recognizing) {
+      clearInterval(predTimer);
+      predTimer = setInterval(runPrediction, predInterval);
+    }
+  });
+</script>
+{% endblock %}

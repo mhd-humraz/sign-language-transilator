@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% block title %}My Signs — SignSpeak AI{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="flex items-center justify-between">
+    <div>
+      <div class="page-title">My Signs</div>
+      <div class="page-subtitle">{{ signs|length }} sign{% if signs|length != 1 %}s{% endif %} in your personal dataset</div>
+    </div>
+    <a href="{% url 'add_sign' %}" class="btn btn-primary">＋ Add New Sign</a>
+  </div>
+</div>
+
+{% if signs %}
+<div class="signs-grid fade-in">
+  {% for sign in signs %}
+  <div class="sign-card">
+    <div class="sign-emoji">
+      {% if sign.sample_count >= 20 %}✅{% elif sign.sample_count >= 5 %}⚡{% else %}⭕{% endif %}
+    </div>
+    <div class="sign-label">{{ sign.display_name }}</div>
+    <div style="font-size:11px;color:var(--muted);font-family:'Space Mono',monospace;margin-top:2px">{{ sign.label }}</div>
+    {% if sign.malayalam_translation %}
+    <div class="sign-malayalam">{{ sign.malayalam_translation }}</div>
+    {% endif %}
+    <div class="sign-samples">{{ sign.sample_count }} sample{% if sign.sample_count != 1 %}s{% endif %}
+      {% if sign.sample_count < 20 %}
+        <span style="color:var(--accent3)"> · needs more</span>
+      {% else %}
+        <span style="color:var(--accent)"> · ready</span>
+      {% endif %}
+    </div>
+    <!-- Mini progress -->
+    <div class="progress-bar mt-8" style="height:4px">
+      <div class="progress-fill" style="width:{% widthratio sign.sample_count 30 100 %}%"></div>
+    </div>
+    <div class="sign-actions">
+      <a href="{% url 'record_sign' sign.id %}" class="btn btn-secondary btn-sm">+ Record</a>
+      <form method="post" action="{% url 'delete_sign' sign.id %}" style="display:inline"
+            onsubmit="return confirm('Delete {{ sign.label }}?')">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger btn-sm">✕</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% if signs|length >= 2 %}
+<div style="margin-top:32px;text-align:center" class="fade-in">
+  <a href="{% url 'train_model' %}" class="btn btn-primary btn-lg">
+    ⟳ Train Model with These Signs
+  </a>
+</div>
+{% endif %}
+
+{% else %}
+<div class="card fade-in" style="text-align:center;padding:64px">
+  <div style="font-size:48px;margin-bottom:16px">✦</div>
+  <div class="page-title" style="font-size:20px;margin-bottom:8px">No signs yet</div>
+  <div style="color:var(--muted);font-size:13px;margin-bottom:24px">
+    Start building your personal sign language dataset
+  </div>
+  <a href="{% url 'add_sign' %}" class="btn btn-primary btn-lg">＋ Add Your First Sign</a>
+</div>
+{% endif %}
+{% endblock %}

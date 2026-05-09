@@ -1,0 +1,190 @@
+{% extends 'base.html' %}
+{% block title %}Train Model — SignSpeak AI{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="page-title">Train Your AI Model</div>
+  <div class="page-subtitle">Build a personalized classifier from your recorded signs</div>
+</div>
+
+<div class="grid-2 fade-in">
+  <!-- Training Panel -->
+  <div>
+    <div class="card mb-16">
+      <div class="card-title">Training Configuration</div>
+      <div class="divider"></div>
+
+      <div class="form-group">
+        <label class="form-label">Algorithm</label>
+        <select id="modelType" class="form-input">
+          <option value="rf">Random Forest — Best for most cases</option>
+          <option value="knn">K-Nearest Neighbors — Fast & simple</option>
+          <option value="svm">Support Vector Machine — High accuracy</option>
+        </select>
+      </div>
+
+      <div style="padding:12px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;margin-bottom:20px">
+        <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Dataset Summary</div>
+        <div style="display:flex;gap:20px">
+          <div><div class="stat-value" style="font-size:24px">{{ sign_count }}</div><div class="stat-label">Signs</div></div>
+          <div><div class="stat-value" style="font-size:24px">{{ total_samples }}</div><div class="stat-label">Samples</div></div>
+        </div>
+      </div>
+
+      {% if sign_count < 2 %}
+      <div style="padding:14px;background:rgba(255,107,107,0.08);border:1px solid rgba(255,107,107,0.2);border-radius:8px;margin-bottom:16px">
+        <div style="font-size:12px;color:var(--accent3)">⚠ Need at least 2 signs to train</div>
+        <a href="{% url 'add_sign' %}" style="font-size:11px;color:var(--muted);text-decoration:none;display:block;margin-top:4px">→ Add more signs</a>
+      </div>
+      {% endif %}
+
+      <button class="btn btn-primary btn-lg" id="trainBtn" onclick="startTraining()"
+              {% if sign_count < 2 %}disabled{% endif %}
+              style="width:100%;justify-content:center">
+        ⟳ &nbsp;Train My Model
+      </button>
+    </div>
+
+    <!-- Training Progress -->
+    <div class="card" id="progressCard" style="display:none">
+      <div class="card-title">Training Progress</div>
+      <div class="divider"></div>
+      <div id="trainingLog" style="font-size:12px;color:var(--muted);line-height:2;min-height:80px"></div>
+      <div class="progress-bar mt-16">
+        <div class="progress-fill" id="trainProgress" style="width:0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Status & Info -->
+  <div>
+    {% if ml_model %}
+    <div class="card mb-16">
+      <div class="flex items-center justify-between mb-8">
+        <div class="card-title">Current Model</div>
+        {% if ml_model.status == 'ready' %}
+          <span class="badge badge-success">● Ready</span>
+        {% elif ml_model.status == 'training' %}
+          <span class="badge badge-warning">⟳ Training</span>
+        {% elif ml_model.status == 'failed' %}
+          <span class="badge badge-error">✕ Failed</span>
+        {% else %}
+          <span class="badge badge-info">○ Pending</span>
+        {% endif %}
+      </div>
+      <div class="divider"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+        <div>
+          <div style="font-size:11px;color:var(--muted)">Algorithm</div>
+          <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--text);margin-top:2px">{{ ml_model.get_model_type_display }}</div>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--muted)">Accuracy</div>
+          <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--accent);font-size:20px;margin-top:2px">
+            {% if ml_model.accuracy %}{{ ml_model.accuracy }}%{% else %}—{% endif %}
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--muted)">Classes</div>
+          <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--text);margin-top:2px">{{ ml_model.total_classes }}</div>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--muted)">Samples used</div>
+          <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--text);margin-top:2px">{{ ml_model.total_samples }}</div>
+        </div>
+      </div>
+      {% if ml_model.training_log %}
+      <div style="margin-top:12px;font-size:11px;color:var(--muted);padding:10px;background:var(--bg3);border-radius:6px">
+        {{ ml_model.training_log }}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Algorithm Guide -->
+    <div class="card">
+      <div class="card-title">Algorithm Guide</div>
+      <div class="divider"></div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div>
+          <div style="font-size:12px;color:var(--accent);font-weight:700">Random Forest</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px">Best all-round. Handles noisy data well. Recommended for most users.</div>
+        </div>
+        <div>
+          <div style="font-size:12px;color:var(--accent2);font-weight:700">KNN</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px">Simple and fast. Good when you have consistent samples. No training overhead.</div>
+        </div>
+        <div>
+          <div style="font-size:12px;color:var(--accent3);font-weight:700">SVM</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px">High accuracy with clear decision boundaries. Slower but powerful.</div>
+        </div>
+      </div>
+    </div>
+
+    {% if ml_model and ml_model.status == 'ready' %}
+    <div style="margin-top:16px">
+      <a href="{% url 'recognize' %}" class="btn btn-purple btn-lg" style="width:100%;justify-content:center">
+        ◉ Start Real-Time Recognition →
+      </a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+const CSRF = '{{ csrf_token }}';
+
+async function startTraining() {
+  const btn = document.getElementById('trainBtn');
+  const modelType = document.getElementById('modelType').value;
+  const progressCard = document.getElementById('progressCard');
+  const logEl = document.getElementById('trainingLog');
+  const progressBar = document.getElementById('trainProgress');
+
+  btn.disabled = true;
+  btn.textContent = '⟳ Training...';
+  progressCard.style.display = 'block';
+  logEl.innerHTML = '';
+
+  const steps = [
+    {text: '⟳ Loading training data...', pct: 15, delay: 0},
+    {text: '⟳ Extracting landmark features...', pct: 35, delay: 600},
+    {text: '⟳ Fitting classifier...', pct: 65, delay: 1200},
+    {text: '⟳ Evaluating accuracy...', pct: 85, delay: 1800},
+  ];
+
+  for (const step of steps) {
+    await new Promise(r => setTimeout(r, step.delay));
+    logEl.innerHTML += `<div>${step.text}</div>`;
+    progressBar.style.width = step.pct + '%';
+  }
+
+  try {
+    const res = await fetch('/api/train/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      body: JSON.stringify({ model_type: modelType })
+    });
+    const data = await res.json();
+
+    progressBar.style.width = '100%';
+
+    if (data.success) {
+      logEl.innerHTML += `<div style="color:var(--accent)">✅ ${data.message}</div>`;
+      logEl.innerHTML += `<div style="color:var(--muted)">   Classes: ${data.total_classes} | Samples: ${data.total_samples}</div>`;
+      btn.textContent = '✓ Training Complete!';
+      btn.style.background = 'var(--accent)';
+      setTimeout(() => location.reload(), 1500);
+    } else {
+      logEl.innerHTML += `<div style="color:var(--accent3)">✕ ${data.message}</div>`;
+      btn.disabled = false;
+      btn.textContent = '⟳ Train My Model';
+    }
+  } catch (e) {
+    logEl.innerHTML += `<div style="color:var(--accent3)">✕ Network error: ${e.message}</div>`;
+    btn.disabled = false;
+    btn.textContent = '⟳ Try Again';
+  }
+}
+</script>
+{% endblock %}

@@ -1,0 +1,136 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard — SignSpeak AI{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="flex items-center justify-between">
+    <div>
+      <div class="page-title">Dashboard</div>
+      <div class="page-subtitle">Welcome back, {{ user.username }} — your personalized AI awaits</div>
+    </div>
+    <a href="{% url 'add_sign' %}" class="btn btn-primary">＋ Add New Sign</a>
+  </div>
+</div>
+
+<!-- Stats -->
+<div class="stat-grid mb-24 fade-in">
+  <div class="stat-card">
+    <div class="stat-value">{{ sign_count }}</div>
+    <div class="stat-label">Signs Trained</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-value">{{ total_samples }}</div>
+    <div class="stat-label">Total Samples</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-value" style="color:{% if ml_model and ml_model.status == 'ready' %}var(--accent){% else %}var(--muted){% endif %}">
+      {% if ml_model and ml_model.accuracy %}{{ ml_model.accuracy }}%{% else %}—{% endif %}
+    </div>
+    <div class="stat-label">Model Accuracy</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-value" style="font-size:18px;padding-top:6px">
+      {% if ml_model %}
+        {% if ml_model.status == 'ready' %}<span class="badge badge-success">● Ready</span>
+        {% elif ml_model.status == 'training' %}<span class="badge badge-warning">⟳ Training</span>
+        {% elif ml_model.status == 'failed' %}<span class="badge badge-error">✕ Failed</span>
+        {% else %}<span class="badge badge-info">○ Pending</span>{% endif %}
+      {% else %}<span class="badge badge-info">○ No Model</span>{% endif %}
+    </div>
+    <div class="stat-label">Model Status</div>
+  </div>
+</div>
+
+<!-- Quick Actions + Recent Predictions -->
+<div class="grid-2 fade-in">
+  <!-- Quick Actions -->
+  <div class="card">
+    <div class="card-title">Quick Actions</div>
+    <div class="card-subtitle">Jump into training or recognition</div>
+    <div class="divider"></div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <a href="{% url 'add_sign' %}" class="btn btn-primary btn-lg" style="justify-content:center">
+        ＋ &nbsp;Record New Sign
+      </a>
+      <a href="{% url 'train_model' %}" class="btn btn-secondary btn-lg" style="justify-content:center">
+        ⟳ &nbsp;Train My Model
+      </a>
+      <a href="{% url 'recognize' %}" class="btn btn-purple btn-lg" style="justify-content:center">
+        ◉ &nbsp;Start Recognizing
+      </a>
+    </div>
+
+    {% if sign_count < 2 %}
+    <div style="margin-top:20px;padding:14px;background:rgba(123,97,255,0.08);border:1px solid rgba(123,97,255,0.15);border-radius:8px">
+      <div style="font-size:12px;color:var(--accent2);font-weight:700">Getting Started</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px;line-height:1.6">
+        1. Add at least 2 signs with 20+ samples each<br>
+        2. Train your personalized AI model<br>
+        3. Start real-time sign recognition
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- My Signs -->
+  <div class="card">
+    <div class="flex items-center justify-between mb-16">
+      <div>
+        <div class="card-title">My Signs</div>
+        <div class="card-subtitle">{{ sign_count }} sign{% if sign_count != 1 %}s{% endif %} trained</div>
+      </div>
+      <a href="{% url 'my_signs' %}" class="btn btn-secondary btn-sm">View All →</a>
+    </div>
+
+    {% if signs %}
+      <div style="display:flex;flex-direction:column;gap:8px">
+        {% for sign in signs|slice:":6" %}
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:8px">
+          <div>
+            <span style="font-family:'Syne',sans-serif;font-weight:700;font-size:13px;color:var(--text)">{{ sign.display_name }}</span>
+            {% if sign.malayalam_translation %}
+            <span style="font-size:14px;color:var(--accent);margin-left:10px">{{ sign.malayalam_translation }}</span>
+            {% endif %}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:10px;color:var(--muted)">{{ sign.sample_count }} samples</span>
+            <a href="{% url 'record_sign' sign.id %}" class="btn btn-secondary btn-sm">+ More</a>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div style="text-align:center;padding:32px;color:var(--muted);font-size:12px">
+        No signs yet. <a href="{% url 'add_sign' %}" style="color:var(--accent);text-decoration:none">Add your first sign →</a>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Recent Predictions -->
+{% if recent_predictions %}
+<div class="card mt-24 fade-in">
+  <div class="card-title">Recent Predictions</div>
+  <div class="card-subtitle">Your latest recognized signs</div>
+  <div class="divider"></div>
+  <div style="display:flex;flex-direction:column;gap:8px">
+    {% for pred in recent_predictions %}
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--bg3);border-radius:6px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="font-family:'Syne',sans-serif;font-weight:700;color:var(--accent)">{{ pred.predicted_label|upper }}</span>
+        {% if pred.malayalam_output %}
+        <span style="font-size:16px;color:var(--accent2)">{{ pred.malayalam_output }}</span>
+        {% endif %}
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span class="badge {% if pred.confidence > 0.8 %}badge-success{% elif pred.confidence > 0.6 %}badge-warning{% else %}badge-info{% endif %}">
+          {{ pred.confidence|floatformat:0 }}%
+        </span>
+        <span style="font-size:10px;color:var(--muted)">{{ pred.created_at|timesince }} ago</span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

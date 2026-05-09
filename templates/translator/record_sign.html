@@ -1,0 +1,397 @@
+{% extends 'base.html' %}
+{% block title %}Record — {{ sign.display_name }} — SignSpeak AI{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<style>
+  .record-layout {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 24px;
+    align-items: start;
+  }
+
+  @media (max-width: 960px) {
+    .record-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cam-wrap {
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #000;
+    border: 2px solid var(--border);
+  }
+
+  .cam-wrap video {
+    display: block;
+    width: 100%;
+    transform: scaleX(-1);
+  }
+
+  .cam-wrap canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+  }
+
+  .recording-pulse {
+    animation: rec-pulse 0.5s ease-in-out infinite alternate;
+  }
+
+  @keyframes rec-pulse {
+    from {
+      box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.4);
+    }
+
+    to {
+      box-shadow: 0 0 0 12px rgba(255, 107, 107, 0);
+      border-color: var(--accent3);
+    }
+  }
+
+  .sample-dots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 12px;
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--border);
+    transition: background .2s;
+  }
+
+  .dot.filled {
+    background: var(--accent);
+  }
+
+  .dot.new {
+    background: var(--accent3);
+    animation: dot-pop .3s ease;
+  }
+
+  @keyframes dot-pop {
+    0% {
+      transform: scale(0);
+    }
+
+    70% {
+      transform: scale(1.4);
+    }
+
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  .hand-detected {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 24px rgba(0, 245, 212, 0.2);
+  }
+
+  .countdown-display {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-family: 'Syne', sans-serif;
+    font-size: 80px;
+    font-weight: 800;
+    color: var(--accent);
+    text-shadow: 0 0 40px rgba(0, 245, 212, 0.5);
+    pointer-events: none;
+    display: none;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="flex items-center gap-12">
+    <a href="{% url 'my_signs' %}" style="color:var(--muted);text-decoration:none;font-size:13px">← Back</a>
+    <div>
+      <div class="page-title">Record: <span class="text-accent">{{ sign.display_name }}</span>
+        {% if sign.malayalam_translation %}<span style="font-size:22px;color:var(--accent2);margin-left:8px">{{
+          sign.malayalam_translation }}</span>{% endif %}
+      </div>
+      <div class="page-subtitle">Perform the sign repeatedly in front of your camera — we'll auto-capture frames</div>
+    </div>
+  </div>
+</div>
+
+<div class="record-layout fade-in">
+  <!-- Webcam -->
+  <div>
+    <div class="cam-wrap" id="camWrap">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div class="countdown-display" id="countdown"></div>
+      <div class="webcam-status" id="camStatus">
+        <span class="dot"></span> <span id="statusText">Starting camera...</span>
+      </div>
+    </div>
+    <div style="display:flex;gap:12px;margin-top:16px">
+      <button class="btn btn-primary btn-lg" id="startBtn" onclick="startCapture()" disabled
+        style="flex:1;justify-content:center">
+        ● Start Capturing
+      </button>
+      <button class="btn btn-danger btn-lg" id="stopBtn" onclick="stopCapture()' style="
+        display:none;flex:1;justify-content:center">
+        ■ Stop
+      </button>
+    </div>
+    <div style="margin-top:12px;font-size:11px;color:var(--muted);text-align:center">
+      Tip: Keep your hand clearly visible. Vary angle slightly for better training.
+    </div>
+  </div>
+
+  <!-- Control Panel -->
+  <div>
+    <!-- Progress -->
+    <div class="card mb-16">
+      <div class="flex items-center justify-between mb-8">
+        <div class="card-title">Samples Captured</div>
+        <div id="sampleCountBadge" class="badge badge-info">0 / {{ target_samples }}</div>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill" style="width:{{ sample_pct }}%"></div>
+      </div>
+      <div class="sample-dots" id="sampleDots">
+        {% for dot in dot_range %}
+        <div class="dot {% if dot <= sign.sample_count %}filled{% endif %}" id="dot-{{ dot }}"></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Sign Info -->
+    <div class="card mb-16">
+      <div class="card-title">Sign Details</div>
+      <div class="divider"></div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:12px;color:var(--muted)">Label</div>
+        <div style="font-family:'Syne',sans-serif;font-weight:700;color:var(--accent)">{{ sign.label }}</div>
+        {% if sign.malayalam_translation %}
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">Malayalam</div>
+        <div style="font-size:24px;color:var(--accent2)">{{ sign.malayalam_translation }}</div>
+        {% endif %}
+        {% if sign.description %}
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">{{ sign.description }}</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="card mb-16">
+      <div class="card-title" style="margin-bottom:12px">Capture Settings</div>
+      <div class="form-group">
+        <label class="form-label">Auto-capture interval (ms)</label>
+        <input type="range" id="intervalSlider" min="200" max="1000" value="350" step="50"
+          style="width:100%;accent-color:var(--accent)">
+        <div style="font-size:11px;color:var(--muted);margin-top:4px" id="intervalLabel">350ms between frames</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Target samples</label>
+        <input type="number" id="targetInput" class="form-input" value="{{ target_samples }}" min="10" max="100">
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn btn-secondary" id="clearBtn" onclick="clearSamples()">
+        ✕ Clear All Samples
+      </button>
+      {% if sign.sample_count >= 10 %}
+      <a href="{% url 'train_model' %}" class="btn btn-purple" style="justify-content:center">
+        → Go Train Model
+      </a>
+      {% endif %}
+    </div>
+
+    <!-- Live log -->
+    <div
+      style="margin-top:16px;padding:12px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;max-height:120px;overflow-y:auto"
+      id="liveLog">
+      <div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Log
+      </div>
+      <div id="logLines" style="font-size:11px;color:var(--muted);line-height:1.8"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const SIGN_ID = {{ sign.id }};
+  const CSRF = '{{ csrf_token }}';
+  let totalSamples = {{ sign.sample_count }};
+  let target = {{ target_samples }};
+  let capturing = false;
+  let captureInterval = null;
+  let captureMs = 350;
+  let handLandmarks = null;
+  let handDetected = false;
+
+  // MediaPipe Hands setup
+  const videoEl = document.getElementById('webcam');
+  const canvas = document.getElementById('overlay');
+  const ctx = canvas.getContext('2d');
+
+  const hands = new Hands({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+  });
+  hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.5 });
+
+  hands.onResults(results => {
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      handDetected = true;
+      handLandmarks = results.multiHandLandmarks[0];
+
+      // Draw landmarks
+      for (const landmarks of results.multiHandLandmarks) {
+        drawConnectors(ctx, landmarks, HAND_CONNECTIONS, { color: 'rgba(0,245,212,0.5)', lineWidth: 2 });
+        drawLandmarks(ctx, landmarks, { color: '#00f5d4', lineWidth: 1, radius: 3 });
+      }
+
+      document.getElementById('camWrap').classList.add('hand-detected');
+      setStatus('live', 'Hand detected ✓');
+    } else {
+      handDetected = false;
+      handLandmarks = null;
+      document.getElementById('camWrap').classList.remove('hand-detected');
+      setStatus('', 'No hand detected');
+    }
+  });
+
+  // Camera
+  const camera = new Camera(videoEl, {
+    onFrame: async () => { await hands.send({ image: videoEl }); },
+    width: 640, height: 480
+  });
+  camera.start().then(() => {
+    setStatus('live', 'Camera ready');
+    document.getElementById('startBtn').disabled = false;
+  }).catch(e => {
+    setStatus('', 'Camera error: ' + e.message);
+    log('❌ Camera error: ' + e.message);
+  });
+
+  function setStatus(type, text) {
+    const el = document.getElementById('camStatus');
+    el.className = 'webcam-status' + (type ? ' ' + type : '');
+    document.getElementById('statusText').textContent = text;
+  }
+
+  function log(msg) {
+    const line = document.createElement('div');
+    line.textContent = msg;
+    const logLines = document.getElementById('logLines');
+    logLines.appendChild(line);
+    logLines.scrollTop = logLines.scrollHeight;
+  }
+
+  function updateProgress(count) {
+    totalSamples = count;
+    const tgt = parseInt(document.getElementById('targetInput').value) || target;
+    const pct = Math.min(100, (count / tgt) * 100);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('sampleCountBadge').textContent = count + ' / ' + tgt;
+    document.getElementById('sampleCountBadge').className = 'badge ' +
+      (count >= tgt ? 'badge-success' : count > 0 ? 'badge-warning' : 'badge-info');
+
+    // Update dots
+    const dots = document.querySelectorAll('.sample-dots .dot');
+    dots.forEach((dot, i) => {
+      if (i < count) {
+        if (!dot.classList.contains('filled')) {
+          dot.classList.add('filled');
+          dot.classList.add('new');
+          setTimeout(() => dot.classList.remove('new'), 400);
+        }
+      }
+    });
+
+    if (count >= tgt) { stopCapture(); log('✅ Target reached! Ready to train.'); }
+  }
+
+  async function captureSample() {
+    if (!handLandmarks || !handDetected) return;
+
+    const lmData = handLandmarks.map(lm => ({ x: lm.x, y: lm.y, z: lm.z }));
+
+    try {
+      const res = await fetch(`/api/signs/${SIGN_ID}/save-sample/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+        body: JSON.stringify({ landmarks: lmData })
+      });
+      const data = await res.json();
+      if (data.success) {
+        updateProgress(data.total_samples);
+        log(`✓ Frame ${data.frame_index + 1} saved`);
+      } else {
+        log('⚠ ' + (data.error || 'Save failed'));
+      }
+    } catch (e) {
+      log('❌ Network error');
+    }
+  }
+
+  function startCapture() {
+    if (!handDetected) { log('⚠ Show your hand first!'); return; }
+    capturing = true;
+    captureMs = parseInt(document.getElementById('intervalSlider').value);
+    document.getElementById('startBtn').style.display = 'none';
+    document.getElementById('stopBtn').style.display = 'flex';
+    document.getElementById('camWrap').classList.add('recording-pulse');
+    setStatus('recording', 'Recording...');
+    log('▶ Capture started');
+    captureInterval = setInterval(captureSample, captureMs);
+  }
+
+  function stopCapture() {
+    capturing = false;
+    clearInterval(captureInterval);
+    document.getElementById('startBtn').style.display = 'flex';
+    document.getElementById('stopBtn').style.display = 'none';
+    document.getElementById('camWrap').classList.remove('recording-pulse');
+    setStatus('live', 'Stopped');
+    log('■ Capture stopped — ' + totalSamples + ' samples total');
+  }
+
+  async function clearSamples() {
+    if (!confirm('Clear all samples for this sign?')) return;
+    const res = await fetch(`/api/signs/${SIGN_ID}/clear-samples/`, {
+      method: 'POST', headers: { 'X-CSRFToken': CSRF }
+    });
+    const data = await res.json();
+    if (data.success) {
+      updateProgress(0);
+      document.querySelectorAll('.sample-dots .dot').forEach(d => d.classList.remove('filled'));
+      log('✕ All samples cleared');
+    }
+  }
+
+  // Interval slider
+  document.getElementById('intervalSlider').addEventListener('input', e => {
+    captureMs = parseInt(e.target.value);
+    document.getElementById('intervalLabel').textContent = captureMs + 'ms between frames';
+    if (captureInterval) { clearInterval(captureInterval); captureInterval = setInterval(captureSample, captureMs); }
+  });
+
+  // Fix stop button inline
+  document.getElementById('stopBtn').onclick = stopCapture;
+</script>
+{% endblock %}

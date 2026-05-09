@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% block title %}Add New Sign — SignSpeak AI{% endblock %}
+
+{% block content %}
+<div class="page-header fade-in">
+  <div class="page-title">Add New Sign</div>
+  <div class="page-subtitle">Define a new sign label before recording samples</div>
+</div>
+
+<div style="max-width:560px" class="fade-in">
+  <div class="card">
+    <form method="post">
+      {% csrf_token %}
+
+      <div class="form-group">
+        <label class="form-label">Sign Label (internal ID)</label>
+        <input type="text" name="label" class="form-input" placeholder="e.g. hello, thank_you, help" required
+          pattern="[a-z0-9_]+" title="Lowercase letters, numbers, underscores only">
+        <div style="font-size:11px;color:var(--muted);margin-top:6px">Lowercase, no spaces (use _ instead). This is the
+          AI class name.</div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Display Name</label>
+        <input type="text" name="display_name" class="form-input" placeholder="e.g. Hello, Thank You, Help" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Malayalam Translation (optional)</label>
+        <input type="text" name="malayalam" class="form-input" placeholder="e.g. ഹലോ, നന്ദി, സഹായം">
+        <div style="font-size:11px;color:var(--muted);margin-top:6px">Will be spoken aloud when this sign is detected.
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Description (optional)</label>
+        <textarea name="description" class="form-input" rows="2"
+          placeholder="Describe how to perform this sign..."></textarea>
+      </div>
+
+      <!-- Quick suggestions -->
+      <div style="margin-bottom:20px">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">
+          Quick labels →</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px" id="suggestions">
+          {% for s in quick_labels %}
+          <button type="button" class="btn btn-secondary btn-sm suggestion-btn" data-label="{{ s }}"
+            data-display="{{ s|title|cut:'_' }}">{{ s }}</button>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px">
+        <button type="submit" class="btn btn-primary btn-lg" style="flex:1;justify-content:center">
+          → Continue to Recording
+        </button>
+        <a href="{% url 'dashboard' %}" class="btn btn-secondary btn-lg">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('.suggestion-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelector('[name=label]').value = btn.dataset.label;
+      document.querySelector('[name=display_name]').value =
+        btn.dataset.label.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    });
+  });
+  // Auto-sanitize label
+  document.querySelector('[name=label]').addEventListener('input', e => {
+    e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  });
+</script>
+{% endblock %}
